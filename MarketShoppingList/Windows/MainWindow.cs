@@ -76,7 +76,9 @@ public sealed class MainWindow : Window, IDisposable
             "##items",
             ref this.inputText,
             16384,
-            new Vector2(-1, ImGui.GetTextLineHeight() * 8));
+            new Vector2(-1, ImGui.GetTextLineHeight() * 8),
+            ImGuiInputTextFlags.CallbackEdit,
+            StartNewLineAfterPaste);
 
         ImGui.SetNextItemWidth(260);
         if (ImGui.BeginCombo("##scope", this.scope.Label.TrimStart()))
@@ -102,6 +104,21 @@ public sealed class MainWindow : Window, IDisposable
         if (ImGui.Button(this.lookupTask is not null ? "Looking up…" : "Search prices"))
             this.StartSearch();
         ImGui.EndDisabled();
+    }
+
+    /// <summary>
+    /// Lets item names copied in game be pasted one after another. Pasting
+    /// anywhere but the end of the list is left alone.
+    /// </summary>
+    private static int StartNewLineAfterPaste(ImGuiInputTextCallbackDataPtr data)
+    {
+        var io = ImGui.GetIO();
+        var pasted = (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.V))
+                     || (io.KeyShift && ImGui.IsKeyPressed(ImGuiKey.Insert));
+        var text = data.BufTextSpan;
+        if (pasted && text.Length > 0 && data.CursorPos == text.Length && text[^1] != (byte)'\n')
+            data.InsertChars(data.CursorPos, "\n");
+        return 0;
     }
 
     private void StartSearch()
