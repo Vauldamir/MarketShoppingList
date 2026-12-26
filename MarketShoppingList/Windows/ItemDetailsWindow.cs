@@ -98,6 +98,9 @@ public sealed class ItemDetailsWindow : Window, IDisposable
         this.StartFetch(newItem, newScope);
     }
 
+    // Show always starts a new request, so nothing is lost by dropping this one.
+    public override void OnClose() => this.fetchTask.Cancel();
+
     public override void Draw()
     {
         if (this.item is not { } shownItem || this.scope is not { } shownScope)
