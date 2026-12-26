@@ -15,6 +15,7 @@
     <Compile Include="../MarketShoppingList/Services/ItemDetails.cs" />
     <Compile Include="../MarketShoppingList/Services/ItemLookup.cs" />
     <Compile Include="../MarketShoppingList/Services/LatestTask.cs" />
+    <Compile Include="../MarketShoppingList/Services/RelativeTime.cs" />
     <Compile Include="../MarketShoppingList/Services/UniversalisClient.cs" />
     <Compile Include="../MarketShoppingList/Services/ScopeData.cs" />
     <Reference Include="$(DalamudLibPath)Dalamud.dll" />

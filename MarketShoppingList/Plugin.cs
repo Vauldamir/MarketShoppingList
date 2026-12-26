@@ -20,6 +20,9 @@ public sealed class Plugin : IDalamudPlugin
     internal static IDataManager DataManager { get; private set; } = null!;
 
     [PluginService]
+    internal static ITextureProvider TextureProvider { get; private set; } = null!;
+
+    [PluginService]
     internal static IPluginLog Log { get; private set; } = null!;
 
     private const string CommandName = "/mshop";
@@ -27,6 +30,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly WindowSystem windowSystem = new("MarketShoppingList");
     private readonly UniversalisClient universalis = new();
     private readonly MainWindow mainWindow;
+    private readonly ItemDetailsWindow detailsWindow;
 
     public Configuration Configuration { get; }
 
@@ -36,8 +40,10 @@ public sealed class Plugin : IDalamudPlugin
 
         var lookup = ItemLookup.FromGameData(DataManager);
         var scopes = new ScopeData(DataManager);
-        this.mainWindow = new MainWindow(this, lookup, scopes, this.universalis);
+        this.detailsWindow = new ItemDetailsWindow(scopes, this.universalis);
+        this.mainWindow = new MainWindow(this, lookup, scopes, this.universalis, this.detailsWindow);
         this.windowSystem.AddWindow(this.mainWindow);
+        this.windowSystem.AddWindow(this.detailsWindow);
 
         CommandManager.AddHandler(CommandName, new CommandInfo(this.OnCommand)
         {
@@ -57,6 +63,7 @@ public sealed class Plugin : IDalamudPlugin
         CommandManager.RemoveHandler(CommandName);
         this.windowSystem.RemoveAllWindows();
         this.mainWindow.Dispose();
+        this.detailsWindow.Dispose();
         this.universalis.Dispose();
     }
 

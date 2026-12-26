@@ -97,4 +97,18 @@ public sealed class ScopeData
         this.Options.FirstOrDefault(o => o.Value == value)
         ?? this.Options.FirstOrDefault(o => o.Kind == ScopeKind.Region)
         ?? this.Options[0];
+
+    /// <summary>
+    /// A world as shown to the user. Region-wide results span several logical
+    /// DCs, so those also name the DC to travel to.
+    /// </summary>
+    public string DisplayWorld(uint? id, ScopeOption scope)
+    {
+        if (id is not { } worldId)
+            return scope.Kind == ScopeKind.World ? scope.ScopeName : string.Empty;
+        var world = this.WorldNames.GetValueOrDefault(worldId, $"World {worldId}");
+        return scope.Kind == ScopeKind.Region && this.WorldDcNames.TryGetValue(worldId, out var dc)
+            ? $"{world} ({dc})"
+            : world;
+    }
 }

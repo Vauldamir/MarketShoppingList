@@ -23,6 +23,9 @@ real bill can be higher. Names that match several items
 get a dropdown; untradable items are called out rather than silently matched
 to a similar tradable one.
 
+**details** opens a second window for one item with every current listing,
+recent sales, and the cheapest price on each world.
+
 ## Building
 
 Requires the .NET 10 SDK (or newer) and the Dalamud dev distribution.
