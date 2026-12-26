@@ -98,6 +98,18 @@ public class UniversalisClientTests
     }
 
     [Fact]
+    public async Task DetailsKeepOnlyTheLatestSales()
+    {
+        var sales = string.Join(",", Enumerable.Range(1, 150).Select(i => $$"""{"pricePerUnit":{{i}},"quantity":1}"""));
+        using var client = Client(_ => Json($$"""{"recentHistory":[{{sales}}]}"""));
+
+        var details = await client.FetchDetailsAsync("Aether", 1);
+
+        Assert.Equal(100, details!.RecentHistory.Count);
+        Assert.Equal(1, details.RecentHistory[0].PricePerUnit);
+    }
+
+    [Fact]
     public async Task DetailsOfAnUnknownItemAreNull()
     {
         using var client = Client(_ => new HttpResponseMessage(HttpStatusCode.NotFound));

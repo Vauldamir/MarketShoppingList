@@ -96,6 +96,10 @@ public sealed class UniversalisClient : IDisposable
 
     private const int MaxSales = 100;
 
+    // Universalis works out sales per day from the sales it returns, so asking
+    // for only those shown would understate items that sell quickly.
+    private const int RequestedSales = 1000;
+
     // Buyer names are other players' characters, so they are never requested.
     private const string DetailFields =
         "listings.pricePerUnit,listings.quantity,listings.worldID,listings.hq,listings.retainerName,"
@@ -172,15 +176,18 @@ public sealed class UniversalisClient : IDisposable
     /// </summary>
     public async Task<ItemDetails?> FetchDetailsAsync(string scopeName, uint itemId, CancellationToken ct = default)
     {
-        var url = $"{BaseUrl}/{Uri.EscapeDataString(scopeName)}/{itemId}?entries={MaxSales}&fields={DetailFields}";
+        var url = $"{BaseUrl}/{Uri.EscapeDataString(scopeName)}/{itemId}?entries={RequestedSales}&fields={DetailFields}";
         try
         {
             using var response = await this.http.GetAsync(url, ct);
             if (response.StatusCode == HttpStatusCode.NotFound)
                 return null;
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<ItemDetails>(JsonOptions, ct)
-                   ?? throw new InvalidOperationException("Empty response from Universalis.");
+            var details = await response.Content.ReadFromJsonAsync<ItemDetails>(JsonOptions, ct)
+                          ?? throw new InvalidOperationException("Empty response from Universalis.");
+            if (details.RecentHistory.Count > MaxSales)
+                details.RecentHistory.RemoveRange(MaxSales, details.RecentHistory.Count - MaxSales);
+            return details;
         }
         catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
         {
