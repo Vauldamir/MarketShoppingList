@@ -23,45 +23,6 @@ public sealed record Listing(long PricePerUnit, int Quantity, uint? WorldId);
 /// <summary>Current listings per quality, cheapest first.</summary>
 public sealed record ItemPrices(uint ItemId, IReadOnlyList<Listing> Nq, IReadOnlyList<Listing> Hq);
 
-/// <summary>The part of a purchase made on one world.</summary>
-public sealed record WorldShare(uint? WorldId, int Quantity, long Gil);
-
-/// <summary>
-/// Gil for the cheapest Filled units, which may be fewer than asked for, and
-/// the worlds they are on, cheapest listing first.
-/// </summary>
-public sealed record PurchaseCost(long Gil, int Filled, IReadOnlyList<WorldShare> Worlds)
-{
-    /// <summary>
-    /// Fills the quantity from the cheapest listings up. Counts only the units
-    /// needed, although the game sells each listing as a whole stack.
-    /// </summary>
-    public static PurchaseCost Of(IReadOnlyList<Listing> listings, int quantity)
-    {
-        long gil = 0;
-        var filled = 0;
-        var worlds = new List<WorldShare>();
-        foreach (var listing in listings)
-        {
-            var take = Math.Min(listing.Quantity, quantity - filled);
-            var takeGil = listing.PricePerUnit * take;
-            gil += takeGil;
-            filled += take;
-
-            var index = worlds.FindIndex(w => w.WorldId == listing.WorldId);
-            if (index < 0)
-                worlds.Add(new WorldShare(listing.WorldId, take, takeGil));
-            else
-                worlds[index] = new WorldShare(listing.WorldId, worlds[index].Quantity + take, worlds[index].Gil + takeGil);
-
-            if (filled == quantity)
-                break;
-        }
-
-        return new PurchaseCost(gil, filled, worlds);
-    }
-}
-
 public sealed class PriceFetchResult
 {
     public Dictionary<uint, ItemPrices> Prices { get; } = [];
@@ -116,6 +77,9 @@ public sealed class UniversalisClient : IDisposable
     public UniversalisClient()
         : this(new HttpClient { Timeout = TimeSpan.FromSeconds(20) })
     {
+        // Tells Universalis which plugin is calling; nothing about the user.
+        var version = typeof(UniversalisClient).Assembly.GetName().Version;
+        this.http.DefaultRequestHeaders.UserAgent.ParseAdd($"MarketShoppingList/{version}");
     }
 
     public UniversalisClient(HttpClient http) => this.http = http;
