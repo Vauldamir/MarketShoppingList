@@ -1,0 +1,8 @@
+{
+  "Name": "Market Shopping List",
+  "Author": "Vauldamir",
+  "Punchline": "Price your whole market shopping list at once.",
+  "Description": "Paste or type a list of items with optional quantities (\"Iron Ore x3\") and get the lowest NQ/HQ price per item and the world to buy it on, across a single world, a data center, or a whole region. Market data comes from Universalis when you press Search; nothing is polled in the background.",
+  "ApplicableVersion": "any",
+  "Tags": [ "market", "marketboard", "universalis", "shopping", "prices", "crafting" ]
+}

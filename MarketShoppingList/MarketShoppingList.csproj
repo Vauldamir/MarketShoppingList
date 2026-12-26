@@ -1,0 +1,6 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0.0</Version>
+    <Description>Price a whole market shopping list at once: lowest NQ/HQ prices and where to buy, across a world, data center, or region, via Universalis.</Description>
+  </PropertyGroup>
+</Project>
