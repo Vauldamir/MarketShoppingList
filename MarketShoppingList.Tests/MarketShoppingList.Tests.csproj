@@ -12,9 +12,13 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../MarketShoppingList/LineParser.cs" />
+    <Compile Include="../MarketShoppingList/Services/ItemDetails.cs" />
     <Compile Include="../MarketShoppingList/Services/ItemLookup.cs" />
+    <Compile Include="../MarketShoppingList/Services/LatestTask.cs" />
+    <Compile Include="../MarketShoppingList/Services/RelativeTime.cs" />
     <Compile Include="../MarketShoppingList/Services/UniversalisClient.cs" />
     <Compile Include="../MarketShoppingList/Services/ScopeData.cs" />
+    <Compile Include="../MarketShoppingList/Windows/RowSort.cs" />
     <Reference Include="$(DalamudLibPath)Dalamud.dll" />
     <Reference Include="$(DalamudLibPath)Lumina.dll" />
     <Reference Include="$(DalamudLibPath)Lumina.Excel.dll" />

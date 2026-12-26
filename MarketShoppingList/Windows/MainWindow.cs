@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
@@ -12,16 +11,13 @@ namespace MarketShoppingList.Windows;
 
 public sealed class MainWindow : Window, IDisposable
 {
-    private static readonly Vector4 MutedColor = new(0.62f, 0.60f, 0.66f, 1f);
-    private static readonly Vector4 AccentColor = new(0.84f, 0.70f, 0.37f, 1f);
-    private static readonly Vector4 ErrorColor = new(0.88f, 0.52f, 0.52f, 1f);
-
     private const int MaxTooltipItems = 10;
 
     private readonly Plugin plugin;
     private readonly ItemLookup lookup;
     private readonly ScopeData scopes;
     private readonly UniversalisClient universalis;
+    private readonly ItemDetailsWindow detailsWindow;
 
     private string inputText = string.Empty;
     private ScopeOption scope;
@@ -31,32 +27,35 @@ public sealed class MainWindow : Window, IDisposable
     private bool pricesDirty;
     private string? error;
 
-    // Background work hands its result over through these tasks, which only
-    // Draw inspects, so all window state stays on the render thread.
-    private Task<List<Row>>? lookupTask;
-    private Task<PriceFetchResult>? fetchTask;
-    private CancellationTokenSource fetchCts = new();
+    private readonly LatestTask<List<Row>> lookupTask = new();
+    private readonly LatestTask<PriceFetchResult> fetchTask = new();
 
-    public MainWindow(Plugin plugin, ItemLookup lookup, ScopeData scopes, UniversalisClient universalis)
+    public MainWindow(
+        Plugin plugin,
+        ItemLookup lookup,
+        ScopeData scopes,
+        UniversalisClient universalis,
+        ItemDetailsWindow detailsWindow)
         : base("Market Shopping List##Main")
     {
         this.plugin = plugin;
         this.lookup = lookup;
         this.scopes = scopes;
         this.universalis = universalis;
+        this.detailsWindow = detailsWindow;
         this.scope = scopes.Find(plugin.Configuration.Scope);
 
         this.SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(560, 400),
+            MinimumSize = new Vector2(640, 400),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
     }
 
     public void Dispose()
     {
-        this.fetchCts.Cancel();
-        this.fetchCts.Dispose();
+        this.lookupTask.Dispose();
+        this.fetchTask.Dispose();
     }
 
     public override void Draw()
@@ -65,7 +64,7 @@ public sealed class MainWindow : Window, IDisposable
         this.UpdateTasks();
         ImGui.Separator();
         if (this.error is { } err)
-            ImGui.TextColored(ErrorColor, err);
+            ImGui.TextColored(Colors.Error, err);
         this.DrawResults();
     }
 
@@ -99,9 +98,9 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         ImGui.SameLine();
-        var busy = this.lookupTask is not null || this.fetchTask is not null;
+        var busy = this.lookupTask.IsPending || this.fetchTask.IsPending;
         ImGui.BeginDisabled(busy || this.inputText.Trim().Length == 0);
-        if (ImGui.Button(this.lookupTask is not null ? "Looking up…" : "Search prices"))
+        if (ImGui.Button(this.lookupTask.IsPending ? "Looking up…" : "Search prices"))
             this.StartSearch();
         ImGui.EndDisabled();
     }
@@ -131,62 +130,50 @@ public sealed class MainWindow : Window, IDisposable
         this.prices = null;
 
         // Sheet scans are cheap but not free; keep the render thread clean.
-        this.lookupTask = Task.Run(() =>
-            lines.Select(line => new Row(line, this.lookup.Resolve(line.Name))).ToList());
+        this.lookupTask.Start(_ => Task.FromResult(
+            lines.Select(line => new Row(line, this.lookup.Resolve(line.Name))).ToList()));
     }
 
     private void UpdateTasks()
     {
-        if (this.lookupTask is { IsCompleted: true } finishedLookup)
+        if (this.lookupTask.TryTake(out var newRows, out var lookupError))
         {
-            this.lookupTask = null;
-            if (finishedLookup.IsCompletedSuccessfully)
+            if (lookupError is null)
             {
-                this.rows = finishedLookup.Result;
+                this.rows = newRows;
                 this.pricesDirty = true;
             }
             else
             {
-                this.ReportFailure("Item lookup failed", finishedLookup.Exception);
+                this.ReportFailure("Item lookup failed", lookupError);
             }
         }
 
         if (this.pricesDirty && this.rows is not null)
             this.StartPriceFetch(this.rows);
 
-        if (this.fetchTask is { IsCompleted: true } finishedFetch)
+        if (this.fetchTask.TryTake(out var newPrices, out var fetchError))
         {
-            this.fetchTask = null;
-            if (finishedFetch.IsCompletedSuccessfully)
-            {
-                this.prices = finishedFetch.Result;
-                if (this.prices.LastError is { } partial)
-                    Plugin.Log.Warning(partial, "Some Universalis requests failed");
-            }
-            else
-            {
-                this.ReportFailure("Universalis request failed", finishedFetch.Exception);
-            }
+            this.prices = newPrices;
+            if (fetchError is not null)
+                this.ReportFailure("Universalis request failed", fetchError);
+            else if (newPrices?.LastError is { } partial)
+                Plugin.Log.Warning(partial, "Some Universalis requests failed");
         }
     }
 
-    private void ReportFailure(string what, AggregateException? exception)
+    private void ReportFailure(string what, Exception cause)
     {
-        var cause = exception?.InnerException;
         Plugin.Log.Error(cause, what);
-        this.error = $"{what}: {cause?.Message}";
+        this.error = $"{what}: {cause.Message}";
     }
 
-    /// <summary>Replaces any fetch still in flight; its result is dropped.</summary>
     private void StartPriceFetch(List<Row> currentRows)
     {
         this.pricesDirty = false;
         this.prices = null;
         this.error = null;
-        this.fetchTask = null;
-        this.fetchCts.Cancel();
-        this.fetchCts.Dispose();
-        this.fetchCts = new CancellationTokenSource();
+        this.fetchTask.Cancel();
 
         var ids = currentRows
             .Where(r => r.Chosen is not null)
@@ -196,9 +183,8 @@ public sealed class MainWindow : Window, IDisposable
         if (ids.Count == 0)
             return;
 
-        var ct = this.fetchCts.Token;
         var scopeName = this.scope.ScopeName;
-        this.fetchTask = Task.Run(() => this.universalis.FetchListingsAsync(scopeName, ids, ct));
+        this.fetchTask.Start(ct => this.universalis.FetchListingsAsync(scopeName, ids, ct));
     }
 
     private void DrawResults()
@@ -210,7 +196,7 @@ public sealed class MainWindow : Window, IDisposable
         if (ambiguous > 0)
         {
             ImGui.TextColored(
-                MutedColor,
+                Colors.Muted,
                 $"{ambiguous} name(s) matched several items — the shortest match was picked; click a name to change it.");
         }
 
@@ -244,15 +230,17 @@ public sealed class MainWindow : Window, IDisposable
                 ResolveStatus.Unmarketable => $"“{row.Result.UnmarketableName}” cannot be bought on the market board",
                 _ => $"“{row.Line.Name}” — no marketable item found",
             };
-            ImGui.TextColored(MutedColor, message);
+            ImGui.TextColored(Colors.Muted, message);
             return;
         }
 
+        var style = ImGui.GetStyle();
+        var buttonsWidth = ImGui.CalcTextSize("copy").X + ImGui.CalcTextSize("details").X
+                           + (style.FramePadding.X * 4) + style.ItemSpacing.X;
         if (row.Result.Candidates.Count > 1)
         {
-            // Leave room for the quantity and copy button on the same line.
-            var style = ImGui.GetStyle();
-            var reserved = style.ItemSpacing.X + ImGui.CalcTextSize("copy").X + (style.FramePadding.X * 2);
+            // Leave room for the quantity and buttons on the same line.
+            var reserved = style.ItemSpacing.X + buttonsWidth;
             if (row.Line.Quantity > 1)
                 reserved += style.ItemSpacing.X + ImGui.CalcTextSize($"x{row.Line.Quantity}").X;
             ImGui.SetNextItemWidth(-reserved);
@@ -278,14 +266,24 @@ public sealed class MainWindow : Window, IDisposable
         if (row.Line.Quantity > 1)
         {
             ImGui.SameLine();
-            ImGui.TextColored(AccentColor, $"x{row.Line.Quantity}");
+            ImGui.TextColored(Colors.Accent, $"x{row.Line.Quantity}");
         }
 
+        // Right-aligned so the buttons line up from row to row.
         ImGui.SameLine();
+        var slack = ImGui.GetContentRegionAvail().X - buttonsWidth;
+        if (slack > 0)
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + slack);
         if (ImGui.SmallButton($"copy##{row.Line.Name}"))
             ImGui.SetClipboardText(chosen.Name);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip($"Copy “{chosen.Name}”");
+
+        ImGui.SameLine();
+        if (ImGui.SmallButton($"details##{row.Line.Name}"))
+            this.detailsWindow.Show(chosen, this.scope);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Show every listing, recent sales and prices by world");
     }
 
     private void DrawPriceCells(Row row, PriceFetchResult? currentPrices)
@@ -295,28 +293,28 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TableNextColumn();
             if (row.Chosen is not { } chosen)
                 continue;
-            if (this.lookupTask is not null || this.fetchTask is not null)
+            if (this.lookupTask.IsPending || this.fetchTask.IsPending)
             {
-                ImGui.TextColored(MutedColor, "…");
+                ImGui.TextColored(Colors.Muted, "…");
                 continue;
             }
 
             if (currentPrices is null || !currentPrices.Prices.TryGetValue(chosen.Id, out var itemPrices))
             {
-                ImGui.TextColored(MutedColor, "query failed");
+                ImGui.TextColored(Colors.Muted, "query failed");
                 continue;
             }
 
             var listings = hq == 0 ? itemPrices.Nq : itemPrices.Hq;
             if (listings.Count == 0)
             {
-                ImGui.TextColored(MutedColor, "—");
+                ImGui.TextColored(Colors.Muted, "—");
                 continue;
             }
 
             ImGui.TextUnformatted($"{listings[0].PricePerUnit:N0} gil");
             ImGui.SameLine();
-            ImGui.TextColored(MutedColor, this.DisplayWorld(listings[0].WorldId));
+            ImGui.TextColored(Colors.Muted, this.scopes.DisplayWorld(listings[0].WorldId, this.scope));
 
             if (row.Line.Quantity > 1)
                 this.DrawCost(listings, row.Line.Quantity);
@@ -332,12 +330,12 @@ public sealed class MainWindow : Window, IDisposable
         var shortWord = listings.Count >= UniversalisClient.MaxListings ? "first" : "only";
         var filled = isShort ? $"{shortWord} {cost.Filled} of {quantity}" : $"x{quantity}";
         var across = cost.Worlds.Count > 1 ? $" across {cost.Worlds.Count} worlds" : string.Empty;
-        ImGui.TextColored(isShort ? ErrorColor : MutedColor, $"{filled}: {cost.Gil:N0} gil{across}");
+        ImGui.TextColored(isShort ? Colors.Error : Colors.Muted, $"{filled}: {cost.Gil:N0} gil{across}");
 
         if (cost.Worlds.Count > 1 && ImGui.IsItemHovered())
         {
             ImGui.SetTooltip(string.Join('\n', cost.Worlds.Select(
-                w => $"{this.DisplayWorld(w.WorldId)}: x{w.Quantity} for {w.Gil:N0} gil")));
+                w => $"{this.scopes.DisplayWorld(w.WorldId, this.scope)}: x{w.Quantity} for {w.Gil:N0} gil")));
         }
     }
 
@@ -387,7 +385,7 @@ public sealed class MainWindow : Window, IDisposable
         ImGui.TableNextColumn();
         if (excluded.Count == items)
         {
-            ImGui.TextColored(MutedColor, "—");
+            ImGui.TextColored(Colors.Muted, "—");
             return;
         }
 
@@ -396,29 +394,13 @@ public sealed class MainWindow : Window, IDisposable
             return;
 
         // The names go in a tooltip so the total stays short however many there are.
-        ImGui.TextColored(MutedColor, $"{items - excluded.Count} of {items} items");
+        ImGui.TextColored(Colors.Muted, $"{items - excluded.Count} of {items} items");
         if (ImGui.IsItemHovered())
         {
             var names = string.Join('\n', excluded.Take(MaxTooltipItems));
             var more = excluded.Count > MaxTooltipItems ? $"\nand {excluded.Count - MaxTooltipItems} more" : string.Empty;
             ImGui.SetTooltip($"Not in this total:\n{names}{more}");
         }
-    }
-
-    private string DisplayWorld(uint? id)
-    {
-        if (id is not { } worldId)
-            return this.scope.Kind == ScopeKind.World ? this.scope.ScopeName : string.Empty;
-        var world = this.scopes.WorldNames.GetValueOrDefault(worldId, $"World {worldId}");
-        // Region-wide results span several logical DCs; name the DC so the
-        // user knows where to travel.
-        if (this.scope.Kind == ScopeKind.Region
-            && this.scopes.WorldDcNames.TryGetValue(worldId, out var dc))
-        {
-            return $"{world} ({dc})";
-        }
-
-        return world;
     }
 
     private sealed class Row(ParsedLine line, ResolveResult result)

@@ -73,6 +73,56 @@ public class UniversalisClientTests
         Assert.NotNull(result.LastError);
     }
 
+    [Fact]
+    public async Task ReadsItemDetailsWithoutAskingForBuyers()
+    {
+        var requested = string.Empty;
+        using var client = Client(url =>
+        {
+            requested = url;
+            return Json("""
+                {"listings":[{"pricePerUnit":5,"quantity":2,"worldID":63,"hq":true,"retainerName":"Ronunu"}],
+                 "recentHistory":[{"pricePerUnit":7,"quantity":1,"worldID":64,"hq":false,"timestamp":1798292852}],
+                 "worldUploadTimes":{"63":1798265440827},"lastUploadTime":1798299451201,
+                 "nqSaleVelocity":1.5,"hqSaleVelocity":0,"unitsForSale":2}
+                """);
+        });
+
+        var details = await client.FetchDetailsAsync("Aether", 1);
+
+        Assert.Equal([new MarketListing(5, 2, 63, true, "Ronunu")], details!.Listings);
+        Assert.Equal([new MarketSale(7, 1, 64, false, 1798292852)], details.RecentHistory);
+        Assert.Equal(1798265440827, details.UpdatedAt(63));
+        Assert.Equal(1.5, details.NqSaleVelocity);
+        Assert.DoesNotContain("buyer", requested);
+    }
+
+    [Fact]
+    public async Task DetailsKeepOnlyTheLatestSales()
+    {
+        var sales = string.Join(",", Enumerable.Range(1, 150).Select(i => $$"""{"pricePerUnit":{{i}},"quantity":1}"""));
+        using var client = Client(_ => Json($$"""{"recentHistory":[{{sales}}]}"""));
+
+        var details = await client.FetchDetailsAsync("Aether", 1);
+
+        Assert.Equal(100, details!.RecentHistory.Count);
+        Assert.Equal(1, details.RecentHistory[0].PricePerUnit);
+    }
+
+    [Fact]
+    public async Task DetailsOfAnUnknownItemAreNull()
+    {
+        using var client = Client(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        Assert.Null(await client.FetchDetailsAsync("Aether", 1));
+    }
+
+    [Fact]
+    public async Task DetailsTimeoutIsAFailureNotACancellation()
+    {
+        using var client = HangingClient(TimeSpan.FromMilliseconds(50));
+        await Assert.ThrowsAsync<TimeoutException>(() => client.FetchDetailsAsync("Aether", 1));
+    }
+
     [Theory]
     [InlineData(2, 2, 2)]
     [InlineData(6, 15, 6)]
