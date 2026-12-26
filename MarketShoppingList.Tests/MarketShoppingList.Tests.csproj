@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- The plugin targets Windows; the code under test does not depend on it. -->
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <DalamudLibPath Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(AppData)\XIVLauncher\addon\Hooks\dev\</DalamudLibPath>
+    <DalamudLibPath Condition="!$([MSBuild]::IsOSPlatform('Windows'))">$(HOME)/.xlcore/dalamud/Hooks/dev/</DalamudLibPath>
+    <DalamudLibPath Condition="'$(DALAMUD_HOME)' != ''">$(DALAMUD_HOME)/</DalamudLibPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../MarketShoppingList/LineParser.cs" />
+    <Compile Include="../MarketShoppingList/Services/ItemLookup.cs" />
+    <Compile Include="../MarketShoppingList/Services/UniversalisClient.cs" />
+    <Compile Include="../MarketShoppingList/Services/ScopeData.cs" />
+    <Reference Include="$(DalamudLibPath)Dalamud.dll" />
+    <Reference Include="$(DalamudLibPath)Lumina.dll" />
+    <Reference Include="$(DalamudLibPath)Lumina.Excel.dll" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+</Project>

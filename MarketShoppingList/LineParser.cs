@@ -8,7 +8,8 @@ public sealed record ParsedLine(string Name, int Quantity);
 
 /// <summary>
 /// Parses pasted lines into item names with quantities. Supports "2x Name",
-/// "Name x2", "Name ×2" and "Name *2". Lines naming the same item (case
+/// "2 Name", "Name x2", "Name (x2)", "Name ×2" and "Name *2", with optional
+/// thousands separators. Lines naming the same item (case
 /// insensitive) are merged by summing their quantities; the first spelling
 /// is kept for display.
 /// </summary>
@@ -16,11 +17,18 @@ public static partial class LineParser
 {
     private const int MaxQuantity = 9999;
 
-    [GeneratedRegex(@"^(\d+)\s*[x×]\s+(.+)$", RegexOptions.IgnoreCase)]
+    // An "x" is only a multiplier when attached to the number or standing
+    // alone, so "2 Xelphatol Apple" keeps its X.
+    [GeneratedRegex(@"^([0-9][0-9,]*)(?:[xX×*]\s*|\s+[xX×*]\s+|\s+)(.+)$")]
     private static partial Regex LeadingQty();
 
-    [GeneratedRegex(@"^(.+?)\s*[x×*]\s*(\d+)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(.+?)\s*\(?(?:[xX×*]|[x×*]\s+)([0-9][0-9,]*)\)?$")]
     private static partial Regex TrailingQty();
+
+    // A detached capital X is a numeral: "Savage Might Materia X 3" is three
+    // of grade X, not three of "Savage Might Materia".
+    [GeneratedRegex(@"^(.+\sX)\s+([0-9][0-9,]*)$")]
+    private static partial Regex NumeralThenQty();
 
     public static List<ParsedLine> Parse(string text)
     {
@@ -35,13 +43,15 @@ public static partial class LineParser
             var quantity = 1;
 
             var leading = LeadingQty().Match(name);
-            var trailing = leading.Success ? null : TrailingQty().Match(name);
+            var trailing = NumeralThenQty().Match(name);
+            if (!trailing.Success)
+                trailing = TrailingQty().Match(name);
             if (leading.Success)
             {
                 quantity = ParseQty(leading.Groups[1].Value);
                 name = leading.Groups[2].Value.Trim();
             }
-            else if (trailing is { Success: true })
+            else if (trailing.Success)
             {
                 quantity = ParseQty(trailing.Groups[2].Value);
                 name = trailing.Groups[1].Value.Trim();
@@ -70,7 +80,7 @@ public static partial class LineParser
 
     private static int ParseQty(string digits)
     {
-        if (!int.TryParse(digits, out var qty))
+        if (!int.TryParse(digits.Replace(",", string.Empty), out var qty))
             return MaxQuantity; // overflow-length digit runs clamp high
         return Math.Clamp(qty, 1, MaxQuantity);
     }
