@@ -16,6 +16,8 @@ public sealed class MainWindow : Window, IDisposable
     private static readonly Vector4 AccentColor = new(0.84f, 0.70f, 0.37f, 1f);
     private static readonly Vector4 ErrorColor = new(0.88f, 0.52f, 0.52f, 1f);
 
+    private const int MaxTooltipItems = 10;
+
     private readonly Plugin plugin;
     private readonly ItemLookup lookup;
     private readonly ScopeData scopes;
@@ -26,11 +28,13 @@ public sealed class MainWindow : Window, IDisposable
 
     private List<Row>? rows;
     private PriceFetchResult? prices;
-    private bool resolving;
-    private bool fetchingPrices;
     private bool pricesDirty;
     private string? error;
-    private int fetchGeneration;
+
+    // Background work hands its result over through these tasks, which only
+    // Draw inspects, so all window state stays on the render thread.
+    private Task<List<Row>>? lookupTask;
+    private Task<PriceFetchResult>? fetchTask;
     private CancellationTokenSource fetchCts = new();
 
     public MainWindow(Plugin plugin, ItemLookup lookup, ScopeData scopes, UniversalisClient universalis)
@@ -58,11 +62,11 @@ public sealed class MainWindow : Window, IDisposable
     public override void Draw()
     {
         this.DrawControls();
+        this.UpdateTasks();
         ImGui.Separator();
         if (this.error is { } err)
             ImGui.TextColored(ErrorColor, err);
         this.DrawResults();
-        this.MaybeStartPriceFetch();
     }
 
     private void DrawControls()
@@ -79,7 +83,8 @@ public sealed class MainWindow : Window, IDisposable
         {
             foreach (var option in this.scopes.Options)
             {
-                if (ImGui.Selectable(option.Label, option.Value == this.scope.Value))
+                if (ImGui.Selectable(option.Label, option.Value == this.scope.Value)
+                    && option.Value != this.scope.Value)
                 {
                     this.scope = option;
                     this.plugin.Configuration.Scope = option.Value;
@@ -92,9 +97,9 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         ImGui.SameLine();
-        var busy = this.resolving || this.fetchingPrices;
+        var busy = this.lookupTask is not null || this.fetchTask is not null;
         ImGui.BeginDisabled(busy || this.inputText.Trim().Length == 0);
-        if (ImGui.Button(this.resolving ? "Looking up…" : "Search prices"))
+        if (ImGui.Button(this.lookupTask is not null ? "Looking up…" : "Search prices"))
             this.StartSearch();
         ImGui.EndDisabled();
     }
@@ -107,29 +112,64 @@ public sealed class MainWindow : Window, IDisposable
 
         this.error = null;
         this.prices = null;
-        this.resolving = true;
 
         // Sheet scans are cheap but not free; keep the render thread clean.
-        Task.Run(() =>
-        {
-            var newRows = new List<Row>(lines.Count);
-            foreach (var line in lines)
-            {
-                var result = this.lookup.Resolve(line.Name);
-                newRows.Add(new Row(line, result));
-            }
-
-            this.rows = newRows;
-            this.resolving = false;
-            this.pricesDirty = true;
-        });
+        this.lookupTask = Task.Run(() =>
+            lines.Select(line => new Row(line, this.lookup.Resolve(line.Name))).ToList());
     }
 
-    private void MaybeStartPriceFetch()
+    private void UpdateTasks()
     {
-        if (!this.pricesDirty || this.fetchingPrices || this.rows is not { } currentRows)
-            return;
+        if (this.lookupTask is { IsCompleted: true } finishedLookup)
+        {
+            this.lookupTask = null;
+            if (finishedLookup.IsCompletedSuccessfully)
+            {
+                this.rows = finishedLookup.Result;
+                this.pricesDirty = true;
+            }
+            else
+            {
+                this.ReportFailure("Item lookup failed", finishedLookup.Exception);
+            }
+        }
+
+        if (this.pricesDirty && this.rows is not null)
+            this.StartPriceFetch(this.rows);
+
+        if (this.fetchTask is { IsCompleted: true } finishedFetch)
+        {
+            this.fetchTask = null;
+            if (finishedFetch.IsCompletedSuccessfully)
+            {
+                this.prices = finishedFetch.Result;
+                if (this.prices.LastError is { } partial)
+                    Plugin.Log.Warning(partial, "Some Universalis requests failed");
+            }
+            else
+            {
+                this.ReportFailure("Universalis request failed", finishedFetch.Exception);
+            }
+        }
+    }
+
+    private void ReportFailure(string what, AggregateException? exception)
+    {
+        var cause = exception?.InnerException;
+        Plugin.Log.Error(cause, what);
+        this.error = $"{what}: {cause?.Message}";
+    }
+
+    /// <summary>Replaces any fetch still in flight; its result is dropped.</summary>
+    private void StartPriceFetch(List<Row> currentRows)
+    {
         this.pricesDirty = false;
+        this.prices = null;
+        this.error = null;
+        this.fetchTask = null;
+        this.fetchCts.Cancel();
+        this.fetchCts.Dispose();
+        this.fetchCts = new CancellationTokenSource();
 
         var ids = currentRows
             .Where(r => r.Chosen is not null)
@@ -137,47 +177,11 @@ public sealed class MainWindow : Window, IDisposable
             .Distinct()
             .ToList();
         if (ids.Count == 0)
-        {
-            this.prices = null;
             return;
-        }
 
-        this.fetchCts.Cancel();
-        this.fetchCts.Dispose();
-        this.fetchCts = new CancellationTokenSource();
         var ct = this.fetchCts.Token;
-        var generation = ++this.fetchGeneration;
-        var scopeSnapshot = this.scope;
-        this.fetchingPrices = true;
-        this.error = null;
-
-        Task.Run(async () =>
-        {
-            try
-            {
-                var result = await this.universalis.FetchLowestPricesAsync(
-                    scopeSnapshot.ScopeName, scopeSnapshot.Kind, ids, ct);
-                if (generation == this.fetchGeneration)
-                    this.prices = result;
-            }
-            catch (OperationCanceledException)
-            {
-                // Superseded by a newer fetch; its owner updates the state.
-            }
-            catch (Exception e)
-            {
-                if (generation == this.fetchGeneration)
-                {
-                    this.prices = null;
-                    this.error = $"Universalis request failed: {e.Message}";
-                }
-            }
-            finally
-            {
-                if (generation == this.fetchGeneration)
-                    this.fetchingPrices = false;
-            }
-        });
+        var scopeName = this.scope.ScopeName;
+        this.fetchTask = Task.Run(() => this.universalis.FetchListingsAsync(scopeName, ids, ct));
     }
 
     private void DrawResults()
@@ -229,7 +233,12 @@ public sealed class MainWindow : Window, IDisposable
 
         if (row.Result.Candidates.Count > 1)
         {
-            ImGui.SetNextItemWidth(-1);
+            // Leave room for the quantity and copy button on the same line.
+            var style = ImGui.GetStyle();
+            var reserved = style.ItemSpacing.X + ImGui.CalcTextSize("copy").X + (style.FramePadding.X * 2);
+            if (row.Line.Quantity > 1)
+                reserved += style.ItemSpacing.X + ImGui.CalcTextSize($"x{row.Line.Quantity}").X;
+            ImGui.SetNextItemWidth(-reserved);
             if (ImGui.BeginCombo($"##pick{row.Line.Name}", chosen.Name))
             {
                 foreach (var candidate in row.Result.Candidates)
@@ -269,82 +278,119 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TableNextColumn();
             if (row.Chosen is not { } chosen)
                 continue;
-            if (this.fetchingPrices || currentPrices is null)
+            if (this.lookupTask is not null || this.fetchTask is not null)
             {
                 ImGui.TextColored(MutedColor, "…");
                 continue;
             }
 
-            if (currentPrices.FailedItems.Contains(chosen.Id) || currentPrices.ErrorItems.Contains(chosen.Id))
+            if (currentPrices is null || !currentPrices.Prices.TryGetValue(chosen.Id, out var itemPrices))
             {
                 ImGui.TextColored(MutedColor, "query failed");
                 continue;
             }
 
-            currentPrices.Prices.TryGetValue(chosen.Id, out var itemPrices);
-            var price = hq == 0 ? itemPrices?.Nq : itemPrices?.Hq;
-            if (price is null)
+            var listings = hq == 0 ? itemPrices.Nq : itemPrices.Hq;
+            if (listings.Count == 0)
             {
                 ImGui.TextColored(MutedColor, "—");
                 continue;
             }
 
-            ImGui.TextUnformatted($"{price.Price:N0} gil");
+            ImGui.TextUnformatted($"{listings[0].PricePerUnit:N0} gil");
             ImGui.SameLine();
-            ImGui.TextColored(MutedColor, this.DisplayWorld(price));
+            ImGui.TextColored(MutedColor, this.DisplayWorld(listings[0].WorldId));
+
+            if (row.Line.Quantity > 1)
+                this.DrawCost(listings, row.Line.Quantity);
+        }
+    }
+
+    private void DrawCost(IReadOnlyList<Listing> listings, int quantity)
+    {
+        var cost = PurchaseCost.Of(listings, quantity);
+        var isShort = cost.Filled < quantity;
+
+        // At the listing cap the board may hold more than was fetched.
+        var shortWord = listings.Count >= UniversalisClient.MaxListings ? "first" : "only";
+        var filled = isShort ? $"{shortWord} {cost.Filled} of {quantity}" : $"x{quantity}";
+        var across = cost.Worlds.Count > 1 ? $" across {cost.Worlds.Count} worlds" : string.Empty;
+        ImGui.TextColored(isShort ? ErrorColor : MutedColor, $"{filled}: {cost.Gil:N0} gil{across}");
+
+        if (cost.Worlds.Count > 1 && ImGui.IsItemHovered())
+        {
+            ImGui.SetTooltip(string.Join('\n', cost.Worlds.Select(
+                w => $"{this.DisplayWorld(w.WorldId)}: x{w.Quantity} for {w.Gil:N0} gil")));
         }
     }
 
     private void DrawTotals(List<Row> currentRows, PriceFetchResult? currentPrices)
     {
-        if (currentPrices is null || this.fetchingPrices)
-            return;
-        var priced = currentRows.Where(r => r.Chosen is not null).ToList();
-        if (priced.Count < 2)
+        if (currentPrices is null)
             return;
 
+        // Rows can resolve to the same item; they draw on the same listings.
+        var wanted = currentRows
+            .Where(r => r.Chosen is not null)
+            .GroupBy(r => r.Chosen!, r => r.Line.Quantity)
+            .ToDictionary(g => g.Key, g => g.Sum());
+        if (wanted.Count < 2)
+            return;
+
+        // Only items whose full quantity is listed count towards a total.
         long nqTotal = 0, hqTotal = 0;
-        int nqCovered = 0, hqCovered = 0;
-        foreach (var row in priced)
+        List<string> nqExcluded = [], hqExcluded = [];
+        foreach (var (item, quantity) in wanted)
         {
-            currentPrices.Prices.TryGetValue(row.Chosen!.Id, out var itemPrices);
-            if (itemPrices?.Nq is { } nq)
-            {
-                nqTotal += nq.Price * row.Line.Quantity;
-                nqCovered++;
-            }
+            var itemPrices = currentPrices.Prices.GetValueOrDefault(item.Id);
+            var nq = PurchaseCost.Of(itemPrices?.Nq ?? [], quantity);
+            if (nq.Filled == quantity)
+                nqTotal += nq.Gil;
+            else
+                nqExcluded.Add(item.Name);
 
-            if (itemPrices?.Hq is { } hq)
-            {
-                hqTotal += hq.Price * row.Line.Quantity;
-                hqCovered++;
-            }
+            var hq = PurchaseCost.Of(itemPrices?.Hq ?? [], quantity);
+            if (hq.Filled == quantity)
+                hqTotal += hq.Gil;
+            else
+                hqExcluded.Add(item.Name);
         }
 
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
         ImGui.TextUnformatted("Total");
-        DrawTotalCell(nqTotal, nqCovered, priced.Count);
-        DrawTotalCell(hqTotal, hqCovered, priced.Count);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Counts only the units you need. Listings sell as whole stacks, so you may pay more.");
+        DrawTotalCell(nqTotal, nqExcluded, wanted.Count);
+        DrawTotalCell(hqTotal, hqExcluded, wanted.Count);
     }
 
-    private static void DrawTotalCell(long total, int covered, int rows)
+    private static void DrawTotalCell(long total, List<string> excluded, int items)
     {
         ImGui.TableNextColumn();
-        if (covered == 0)
+        if (excluded.Count == items)
         {
             ImGui.TextColored(MutedColor, "—");
             return;
         }
 
         ImGui.TextUnformatted($"{total:N0} gil");
-        if (covered < rows)
-            ImGui.TextColored(MutedColor, $"{covered} of {rows} items");
+        if (excluded.Count == 0)
+            return;
+
+        // The names go in a tooltip so the total stays short however many there are.
+        ImGui.TextColored(MutedColor, $"{items - excluded.Count} of {items} items");
+        if (ImGui.IsItemHovered())
+        {
+            var names = string.Join('\n', excluded.Take(MaxTooltipItems));
+            var more = excluded.Count > MaxTooltipItems ? $"\nand {excluded.Count - MaxTooltipItems} more" : string.Empty;
+            ImGui.SetTooltip($"Not in this total:\n{names}{more}");
+        }
     }
 
-    private string DisplayWorld(LowestPrice price)
+    private string DisplayWorld(uint? id)
     {
-        if (price.WorldId is not { } worldId)
+        if (id is not { } worldId)
             return this.scope.Kind == ScopeKind.World ? this.scope.ScopeName : string.Empty;
         var world = this.scopes.WorldNames.GetValueOrDefault(worldId, $"World {worldId}");
         // Region-wide results span several logical DCs; name the DC so the
