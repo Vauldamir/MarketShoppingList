@@ -6,7 +6,6 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
-using Dalamud.Utility;
 using MarketShoppingList.Services;
 
 namespace MarketShoppingList.Windows;
@@ -186,9 +185,6 @@ public sealed class ItemDetailsWindow : Window, IDisposable
         if (ImGui.SmallButton("Refresh"))
             this.StartFetch(shownItem, shownScope);
         ImGui.EndDisabled();
-        ImGui.SameLine();
-        if (ImGui.SmallButton("Open on Universalis"))
-            Util.OpenLink($"https://universalis.app/market/{shownItem.Id}");
     }
 
     private void DrawDetails(ItemDetails shown)
