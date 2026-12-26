@@ -38,8 +38,8 @@ Outside the game, the plugin does three things:
 - **Saves your chosen scope** in Dalamud's plugin settings.
 
 It does not send anything about you or your character, buy or sell for you,
-upload market data, or open other programs. Sale history leaves out buyer
-names, which are never requested.
+upload market data, or interact with any other programs. Sale history leaves
+out buyer names, which are never requested.
 
 ## Building
 
