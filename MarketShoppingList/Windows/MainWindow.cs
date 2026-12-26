@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
-using System.Threading;
 using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
@@ -31,11 +30,8 @@ public sealed class MainWindow : Window, IDisposable
     private bool pricesDirty;
     private string? error;
 
-    // Background work hands its result over through these tasks, which only
-    // Draw inspects, so all window state stays on the render thread.
-    private Task<List<Row>>? lookupTask;
-    private Task<PriceFetchResult>? fetchTask;
-    private CancellationTokenSource fetchCts = new();
+    private readonly LatestTask<List<Row>> lookupTask = new();
+    private readonly LatestTask<PriceFetchResult> fetchTask = new();
 
     public MainWindow(Plugin plugin, ItemLookup lookup, ScopeData scopes, UniversalisClient universalis)
         : base("Market Shopping List##Main")
@@ -55,8 +51,8 @@ public sealed class MainWindow : Window, IDisposable
 
     public void Dispose()
     {
-        this.fetchCts.Cancel();
-        this.fetchCts.Dispose();
+        this.lookupTask.Dispose();
+        this.fetchTask.Dispose();
     }
 
     public override void Draw()
@@ -99,9 +95,9 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         ImGui.SameLine();
-        var busy = this.lookupTask is not null || this.fetchTask is not null;
+        var busy = this.lookupTask.IsPending || this.fetchTask.IsPending;
         ImGui.BeginDisabled(busy || this.inputText.Trim().Length == 0);
-        if (ImGui.Button(this.lookupTask is not null ? "Looking up…" : "Search prices"))
+        if (ImGui.Button(this.lookupTask.IsPending ? "Looking up…" : "Search prices"))
             this.StartSearch();
         ImGui.EndDisabled();
     }
@@ -131,62 +127,50 @@ public sealed class MainWindow : Window, IDisposable
         this.prices = null;
 
         // Sheet scans are cheap but not free; keep the render thread clean.
-        this.lookupTask = Task.Run(() =>
-            lines.Select(line => new Row(line, this.lookup.Resolve(line.Name))).ToList());
+        this.lookupTask.Start(_ => Task.FromResult(
+            lines.Select(line => new Row(line, this.lookup.Resolve(line.Name))).ToList()));
     }
 
     private void UpdateTasks()
     {
-        if (this.lookupTask is { IsCompleted: true } finishedLookup)
+        if (this.lookupTask.TryTake(out var newRows, out var lookupError))
         {
-            this.lookupTask = null;
-            if (finishedLookup.IsCompletedSuccessfully)
+            if (lookupError is null)
             {
-                this.rows = finishedLookup.Result;
+                this.rows = newRows;
                 this.pricesDirty = true;
             }
             else
             {
-                this.ReportFailure("Item lookup failed", finishedLookup.Exception);
+                this.ReportFailure("Item lookup failed", lookupError);
             }
         }
 
         if (this.pricesDirty && this.rows is not null)
             this.StartPriceFetch(this.rows);
 
-        if (this.fetchTask is { IsCompleted: true } finishedFetch)
+        if (this.fetchTask.TryTake(out var newPrices, out var fetchError))
         {
-            this.fetchTask = null;
-            if (finishedFetch.IsCompletedSuccessfully)
-            {
-                this.prices = finishedFetch.Result;
-                if (this.prices.LastError is { } partial)
-                    Plugin.Log.Warning(partial, "Some Universalis requests failed");
-            }
-            else
-            {
-                this.ReportFailure("Universalis request failed", finishedFetch.Exception);
-            }
+            this.prices = newPrices;
+            if (fetchError is not null)
+                this.ReportFailure("Universalis request failed", fetchError);
+            else if (newPrices?.LastError is { } partial)
+                Plugin.Log.Warning(partial, "Some Universalis requests failed");
         }
     }
 
-    private void ReportFailure(string what, AggregateException? exception)
+    private void ReportFailure(string what, Exception cause)
     {
-        var cause = exception?.InnerException;
         Plugin.Log.Error(cause, what);
-        this.error = $"{what}: {cause?.Message}";
+        this.error = $"{what}: {cause.Message}";
     }
 
-    /// <summary>Replaces any fetch still in flight; its result is dropped.</summary>
     private void StartPriceFetch(List<Row> currentRows)
     {
         this.pricesDirty = false;
         this.prices = null;
         this.error = null;
-        this.fetchTask = null;
-        this.fetchCts.Cancel();
-        this.fetchCts.Dispose();
-        this.fetchCts = new CancellationTokenSource();
+        this.fetchTask.Cancel();
 
         var ids = currentRows
             .Where(r => r.Chosen is not null)
@@ -196,9 +180,8 @@ public sealed class MainWindow : Window, IDisposable
         if (ids.Count == 0)
             return;
 
-        var ct = this.fetchCts.Token;
         var scopeName = this.scope.ScopeName;
-        this.fetchTask = Task.Run(() => this.universalis.FetchListingsAsync(scopeName, ids, ct));
+        this.fetchTask.Start(ct => this.universalis.FetchListingsAsync(scopeName, ids, ct));
     }
 
     private void DrawResults()
@@ -295,7 +278,7 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TableNextColumn();
             if (row.Chosen is not { } chosen)
                 continue;
-            if (this.lookupTask is not null || this.fetchTask is not null)
+            if (this.lookupTask.IsPending || this.fetchTask.IsPending)
             {
                 ImGui.TextColored(MutedColor, "…");
                 continue;
