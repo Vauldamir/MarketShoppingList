@@ -58,7 +58,7 @@ public sealed class ItemDetailsWindow : Window, IDisposable
             new("Price", 1.2f, l => l.PricePerUnit, l => $"{l.PricePerUnit:N0}", cheapestFirst),
             new("Qty", 0.7f, l => l.Quantity, l => $"{l.Quantity:N0}"),
             new("Total", 1.2f, l => l.Total, l => $"{l.Total:N0}"),
-            new("vs typical", 1f, l => this.VersusTypical(l) ?? double.MaxValue, l => PercentText(this.VersusTypical(l))),
+            new("vs typical", 1f, l => this.VersusTypical(l), l => PercentText(this.VersusTypical(l))),
             new("Retainer", 1.5f, l => l.RetainerName ?? string.Empty, l => l.RetainerName ?? string.Empty),
             new("Updated", 1f, l => this.UpdatedAt(l.WorldId), l => Age(this.UpdatedAt(l.WorldId))));
         this.salesTable = new SortableTable<MarketSale>(
@@ -71,8 +71,8 @@ public sealed class ItemDetailsWindow : Window, IDisposable
         this.worldsTable = new SortableTable<WorldSummary>(
             "##worlds",
             new("World", 2f, w => this.WorldName(w.WorldId), w => this.WorldName(w.WorldId)),
-            new("Cheapest NQ", 1.2f, w => w.CheapestNq ?? long.MaxValue, w => PriceOrDash(w.CheapestNq), cheapestFirst),
-            new("Cheapest HQ", 1.2f, w => w.CheapestHq ?? long.MaxValue, w => PriceOrDash(w.CheapestHq)),
+            new("Cheapest NQ", 1.2f, w => w.CheapestNq, w => PriceOrDash(w.CheapestNq), cheapestFirst),
+            new("Cheapest HQ", 1.2f, w => w.CheapestHq, w => PriceOrDash(w.CheapestHq)),
             new("For sale", 1f, w => w.Units, w => $"{w.Units:N0}"),
             new("Updated", 1f, w => w.UpdatedAt, w => Age(w.UpdatedAt)));
     }

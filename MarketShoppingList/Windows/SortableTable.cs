@@ -6,11 +6,11 @@ using Dalamud.Bindings.ImGui;
 
 namespace MarketShoppingList.Windows;
 
-/// <summary>A column: how a row sorts and what its cell says.</summary>
+/// <summary>A column: how a row sorts (null when it has no value) and what its cell says.</summary>
 internal sealed record Column<T>(
     string Header,
     float Weight,
-    Func<T, IComparable> SortKey,
+    Func<T, IComparable?> SortKey,
     Func<T, string> Text,
     ImGuiTableColumnFlags Flags = ImGuiTableColumnFlags.None);
 
@@ -72,9 +72,7 @@ internal sealed class SortableTable<T>(string id, params Column<T>[] columns)
         }
 
         var key = columns[specs.Specs.ColumnIndex].SortKey;
-        this.sorted = (specs.Specs.SortDirection == ImGuiSortDirection.Descending
-            ? rows.OrderByDescending(key)
-            : rows.OrderBy(key)).ToList();
+        this.sorted = RowSort.By(rows, key, specs.Specs.SortDirection == ImGuiSortDirection.Descending);
         specs.SpecsDirty = false;
     }
 }
