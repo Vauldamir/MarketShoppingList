@@ -35,11 +35,16 @@ public sealed class ScopeData
 
         var dcs = new Dictionary<string, (uint Region, List<string> Worlds)>();
 
+        var dcSheet = dataManager.GetExcelSheet<WorldDCGroupType>();
+
         foreach (var world in dataManager.GetExcelSheet<World>())
         {
             if (!world.IsPublic)
                 continue;
-            if (world.DataCenter.ValueNullable is not { } dc)
+            // World.DataCenter only identifies the region's first DC. The DC a
+            // player sees is the next column, "LogicalDataCenter" in EXDSchema
+            // but still unnamed in the Lumina.Excel that Dalamud ships.
+            if (dcSheet.GetRowOrDefault(world.Unknown0) is not { } dc)
                 continue;
             var dcName = dc.Name.ExtractText();
             var worldName = world.Name.ExtractText();
