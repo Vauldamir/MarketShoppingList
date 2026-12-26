@@ -7,7 +7,7 @@ data center, or a whole region. Quantities like `Iron Ore x3` are understood
 and priced across as many listings as it takes to fill them.
 
 Market data comes from [Universalis](https://universalis.app), fetched only
-when you press Search; nothing is polled in the background. Item names are
+when you ask for it, never in the background. Item names are
 resolved against the game's own data sheets, so lookups are instant and
 exact.
 
@@ -25,6 +25,21 @@ to a similar tradable one.
 
 **details** opens a second window for one item with every current listing,
 recent sales, and the cheapest price on each world.
+
+## What it does and doesn't do
+
+Outside the game, the plugin does three things:
+
+- **Requests prices from universalis.app** when you search, refresh, open an
+  item's details, or change the scope or an item choice. A request contains
+  only item IDs and the name of the world, data center or region. Like any
+  website, Universalis can see your IP address.
+- **Copies an item name to the clipboard** when you click **copy**.
+- **Saves your chosen scope** in Dalamud's plugin settings.
+
+It does not send anything about you or your character, buy or sell for you,
+upload market data, or open other programs. Sale history leaves out buyer
+names, which are never requested.
 
 ## Building
 
