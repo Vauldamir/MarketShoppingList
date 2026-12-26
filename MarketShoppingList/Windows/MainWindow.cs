@@ -234,12 +234,13 @@ public sealed class MainWindow : Window, IDisposable
             return;
         }
 
+        var style = ImGui.GetStyle();
+        var buttonsWidth = ImGui.CalcTextSize("copy").X + ImGui.CalcTextSize("details").X
+                           + (style.FramePadding.X * 4) + style.ItemSpacing.X;
         if (row.Result.Candidates.Count > 1)
         {
             // Leave room for the quantity and buttons on the same line.
-            var style = ImGui.GetStyle();
-            var reserved = ImGui.CalcTextSize("copy").X + ImGui.CalcTextSize("details").X
-                           + (2 * (style.ItemSpacing.X + (style.FramePadding.X * 2)));
+            var reserved = style.ItemSpacing.X + buttonsWidth;
             if (row.Line.Quantity > 1)
                 reserved += style.ItemSpacing.X + ImGui.CalcTextSize($"x{row.Line.Quantity}").X;
             ImGui.SetNextItemWidth(-reserved);
@@ -268,7 +269,11 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TextColored(Colors.Accent, $"x{row.Line.Quantity}");
         }
 
+        // Right-aligned so the buttons line up from row to row.
         ImGui.SameLine();
+        var slack = ImGui.GetContentRegionAvail().X - buttonsWidth;
+        if (slack > 0)
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + slack);
         if (ImGui.SmallButton($"copy##{row.Line.Name}"))
             ImGui.SetClipboardText(chosen.Name);
         if (ImGui.IsItemHovered())
