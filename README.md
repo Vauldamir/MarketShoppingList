@@ -32,8 +32,9 @@ Outside the game, the plugin does four things:
 
 - **Requests prices from universalis.app** when you search, refresh, open an
   item's details, or change the scope or an item choice. A request contains
-  only item IDs and the name of the world, data center or region. Like any
-  website, Universalis can see your IP address.
+  only item IDs, the name of the world, data center or region, and this
+  plugin's name and version. Like any website, Universalis can see your IP
+  address.
 - **Copies an item name to the clipboard** when you click **copy**.
 - **Saves your chosen scope** in Dalamud's plugin settings.
 - **Writes failed requests to Dalamud's log**, to help track down problems.
@@ -64,6 +65,6 @@ dotnet test MarketShoppingList.Tests
 
 ## Status
 
-Scaffold / pre-release. Not yet submitted to the official plugin repository.
+Working, but not yet submitted to the official plugin repository.
 Portions of this plugin were written with AI assistance (Claude); per the
 Dalamud AI policy this will be disclosed in the submission manifest.
