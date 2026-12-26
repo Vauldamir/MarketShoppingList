@@ -28,7 +28,7 @@ recent sales, and the cheapest price on each world.
 
 ## What it does and doesn't do
 
-Outside the game, the plugin does three things:
+Outside the game, the plugin does four things:
 
 - **Requests prices from universalis.app** when you search, refresh, open an
   item's details, or change the scope or an item choice. A request contains
@@ -36,6 +36,7 @@ Outside the game, the plugin does three things:
   website, Universalis can see your IP address.
 - **Copies an item name to the clipboard** when you click **copy**.
 - **Saves your chosen scope** in Dalamud's plugin settings.
+- **Writes failed requests to Dalamud's log**, to help track down problems.
 
 It does not send anything about you or your character, buy or sell for you,
 upload market data, or interact with any other programs. Sale history leaves
