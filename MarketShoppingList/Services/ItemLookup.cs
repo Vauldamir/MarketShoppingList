@@ -31,17 +31,22 @@ public sealed class ItemLookup
 {
     private const int MaxCandidates = 50;
 
-    private readonly List<(uint Id, string Name, bool Marketable)> items = [];
+    private readonly List<(uint Id, string Name, bool Marketable)> items;
 
-    public ItemLookup(IDataManager dataManager)
+    public ItemLookup(List<(uint Id, string Name, bool Marketable)> items) => this.items = items;
+
+    public static ItemLookup FromGameData(IDataManager dataManager)
     {
+        var items = new List<(uint Id, string Name, bool Marketable)>();
         foreach (var row in dataManager.GetExcelSheet<Item>())
         {
-            var name = row.Name.ExtractText();
+            var name = row.Name.ExtractText().Trim(); // a few sheet names have trailing spaces
             if (name.Length == 0)
                 continue;
-            this.items.Add((row.RowId, name, row.ItemSearchCategory.RowId > 0));
+            items.Add((row.RowId, name, row.ItemSearchCategory.RowId > 0));
         }
+
+        return new ItemLookup(items);
     }
 
     /// <summary>
@@ -71,12 +76,8 @@ public sealed class ItemLookup
                 continue;
             }
 
-            if (marketable
-                && candidates.Count <= MaxCandidates
-                && name.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
+            if (marketable && name.Contains(query, StringComparison.OrdinalIgnoreCase))
                 candidates.Add(new ItemCandidate(id, name));
-            }
         }
 
         if (exactMarketable is not null)

@@ -34,7 +34,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         this.Configuration = PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
 
-        var lookup = new ItemLookup(DataManager);
+        var lookup = ItemLookup.FromGameData(DataManager);
         var scopes = new ScopeData(DataManager);
         this.mainWindow = new MainWindow(this, lookup, scopes, this.universalis);
         this.windowSystem.AddWindow(this.mainWindow);
