@@ -94,6 +94,14 @@ public sealed class UniversalisClient : IDisposable
         "items.listings.pricePerUnit,items.listings.quantity,items.listings.worldID,"
         + "listings.pricePerUnit,listings.quantity,listings.worldID";
 
+    private const int MaxSales = 100;
+
+    // Buyer names are other players' characters, so they are never requested.
+    private const string DetailFields =
+        "listings.pricePerUnit,listings.quantity,listings.worldID,listings.hq,listings.retainerName,"
+        + "recentHistory.pricePerUnit,recentHistory.quantity,recentHistory.worldID,recentHistory.hq,recentHistory.timestamp,"
+        + "worldUploadTimes,lastUploadTime,nqSaleVelocity,hqSaleVelocity,unitsForSale";
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -148,10 +156,7 @@ public sealed class UniversalisClient : IDisposable
             catch (Exception e)
             {
                 result.ErrorItems.AddRange(chunk);
-                // HttpClient reports its timeout as a cancellation.
-                result.LastError = e is OperationCanceledException
-                    ? new TimeoutException("Universalis did not respond in time.", e)
-                    : e;
+                result.LastError = e is OperationCanceledException timeout ? TimedOut(timeout) : e;
             }
         }
 
@@ -159,6 +164,33 @@ public sealed class UniversalisClient : IDisposable
             throw result.LastError;
         return result;
     }
+
+    /// <summary>
+    /// Fetch every current listing and the latest sales of one item. Null when
+    /// Universalis does not know the item. Throws like
+    /// <see cref="FetchListingsAsync"/>.
+    /// </summary>
+    public async Task<ItemDetails?> FetchDetailsAsync(string scopeName, uint itemId, CancellationToken ct = default)
+    {
+        var url = $"{BaseUrl}/{Uri.EscapeDataString(scopeName)}/{itemId}?entries={MaxSales}&fields={DetailFields}";
+        try
+        {
+            using var response = await this.http.GetAsync(url, ct);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return null;
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<ItemDetails>(JsonOptions, ct)
+                   ?? throw new InvalidOperationException("Empty response from Universalis.");
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw TimedOut(e);
+        }
+    }
+
+    // HttpClient reports its timeout as a cancellation.
+    private static TimeoutException TimedOut(OperationCanceledException e) =>
+        new("Universalis did not respond in time.", e);
 
     /// <summary>Listings by item id; ids Universalis does not know are absent.</summary>
     private async Task<Dictionary<uint, List<Listing>>> FetchChunkAsync(

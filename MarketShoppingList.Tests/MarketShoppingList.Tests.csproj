@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../MarketShoppingList/LineParser.cs" />
+    <Compile Include="../MarketShoppingList/Services/ItemDetails.cs" />
     <Compile Include="../MarketShoppingList/Services/ItemLookup.cs" />
     <Compile Include="../MarketShoppingList/Services/UniversalisClient.cs" />
     <Compile Include="../MarketShoppingList/Services/ScopeData.cs" />
