@@ -31,8 +31,17 @@ public class ItemLookupTests
         var result = new ItemLookup(items).Resolve("Hammer");
 
         Assert.Equal(ResolveStatus.Ambiguous, result.Status);
-        Assert.Equal(999u, result.Item!.Id);
+        Assert.Equal(999u, result.Candidates[0].Id);
         Assert.Equal(50, result.Candidates.Count);
+    }
+
+    [Fact]
+    public void SeveralMatchesAreLeftForTheUserToChoose()
+    {
+        var result = new ItemLookup([(1, "Cobalt Ore", true), (2, "Cobalt Awl", true)]).Resolve("Cobalt");
+        Assert.Equal(ResolveStatus.Ambiguous, result.Status);
+        Assert.Null(result.Item);
+        Assert.Equal(2, result.Candidates.Count);
     }
 
     [Fact]
