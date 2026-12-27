@@ -144,6 +144,7 @@ public sealed class MainWindow : Window, IDisposable
         {
             if (lookupError is null)
             {
+                KeepChoices(this.rows, newRows!);
                 this.rows = newRows;
                 this.prices = null;
                 this.pricesDirty = true;
@@ -163,6 +164,16 @@ public sealed class MainWindow : Window, IDisposable
                 this.ReportFailure("Universalis request failed", fetchError);
             else if (newPrices is not null)
                 this.AddPrices(newPrices);
+        }
+    }
+
+    /// <summary>Searching the same list again should not mean choosing every item again.</summary>
+    private static void KeepChoices(List<Row>? oldRows, List<Row> newRows)
+    {
+        foreach (var row in newRows.Where(r => r.NeedsChoice))
+        {
+            var old = oldRows?.Find(r => r.Line.Name.Equals(row.Line.Name, StringComparison.OrdinalIgnoreCase));
+            row.Chosen = old?.Chosen;
         }
     }
 
@@ -205,13 +216,9 @@ public sealed class MainWindow : Window, IDisposable
         if (this.rows is not { } currentRows)
             return;
 
-        var ambiguous = currentRows.Count(r => r.Result.Status == ResolveStatus.Ambiguous);
-        if (ambiguous > 0)
-        {
-            ImGui.TextColored(
-                Colors.Muted,
-                $"{ambiguous} name(s) matched several items — the shortest match was picked; click a name to change it.");
-        }
+        var undecided = currentRows.Count(r => r.NeedsChoice);
+        if (undecided > 0)
+            ImGui.TextColored(Colors.Error, $"{undecided} name(s) matched several items. Choose which one you want to see its price.");
 
         if (!ImGui.BeginTable("##results", 3, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
             return;
@@ -236,7 +243,7 @@ public sealed class MainWindow : Window, IDisposable
 
     private void DrawItemCell(Row row)
     {
-        if (row.Chosen is not { } chosen)
+        if (row.Chosen is null && !row.NeedsChoice)
         {
             var message = row.Result.Status switch
             {
@@ -257,11 +264,11 @@ public sealed class MainWindow : Window, IDisposable
             if (row.Line.Quantity > 1)
                 reserved += style.ItemSpacing.X + ImGui.CalcTextSize($"x{row.Line.Quantity}").X;
             ImGui.SetNextItemWidth(-reserved);
-            if (ImGui.BeginCombo($"##pick{row.Line.Name}", chosen.Name))
+            if (ImGui.BeginCombo($"##pick{row.Line.Name}", row.Chosen?.Name ?? $"“{row.Line.Name}” — choose an item"))
             {
                 foreach (var candidate in row.Result.Candidates)
                 {
-                    if (ImGui.Selectable(candidate.Name, candidate.Id == chosen.Id))
+                    if (ImGui.Selectable(candidate.Name, candidate.Id == row.Chosen?.Id))
                     {
                         row.Chosen = candidate;
                         this.pricesDirty = true;
@@ -273,7 +280,7 @@ public sealed class MainWindow : Window, IDisposable
         }
         else
         {
-            ImGui.TextUnformatted(chosen.Name);
+            ImGui.TextUnformatted(row.Chosen?.Name);
         }
 
         if (row.Line.Quantity > 1)
@@ -281,6 +288,9 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.SameLine();
             ImGui.TextColored(Colors.Accent, $"x{row.Line.Quantity}");
         }
+
+        if (row.Chosen is not { } chosen)
+            return;
 
         // Right-aligned so the buttons line up from row to row.
         ImGui.SameLine();
@@ -357,12 +367,14 @@ public sealed class MainWindow : Window, IDisposable
             .Where(r => r.Chosen is not null)
             .GroupBy(r => r.Chosen!, r => r.Line.Quantity)
             .ToDictionary(g => g.Key, g => g.Sum());
-        if (wanted.Count < 2)
+        var undecided = currentRows.Where(r => r.NeedsChoice).Select(r => $"“{r.Line.Name}” (not chosen yet)").ToList();
+        var itemCount = wanted.Count + undecided.Count;
+        if (itemCount < 2)
             return;
 
         // Only items whose full quantity is listed count towards a total.
         long nqTotal = 0, hqTotal = 0;
-        List<string> nqExcluded = [], hqExcluded = [];
+        List<string> nqExcluded = [.. undecided], hqExcluded = [.. undecided];
         foreach (var (item, quantity) in wanted)
         {
             var itemPrices = currentPrices.GetValueOrDefault(item.Id);
@@ -384,8 +396,8 @@ public sealed class MainWindow : Window, IDisposable
         ImGui.TextUnformatted("Total");
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Counts only the units you need. Listings sell as whole stacks, so you may pay more.");
-        DrawTotalCell(nqTotal, nqExcluded, wanted.Count);
-        DrawTotalCell(hqTotal, hqExcluded, wanted.Count);
+        DrawTotalCell(nqTotal, nqExcluded, itemCount);
+        DrawTotalCell(hqTotal, hqExcluded, itemCount);
     }
 
     private static void DrawTotalCell(long total, List<string> excluded, int items)
@@ -417,6 +429,9 @@ public sealed class MainWindow : Window, IDisposable
 
         public ResolveResult Result { get; } = result;
 
+        /// <summary>Null when nothing matched, or until the user chooses between several matches.</summary>
         public ItemCandidate? Chosen { get; set; } = result.Item;
+
+        public bool NeedsChoice => this.Result.Status == ResolveStatus.Ambiguous && this.Chosen is null;
     }
 }

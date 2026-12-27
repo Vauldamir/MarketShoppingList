@@ -19,9 +19,9 @@ same idea, usable in a browser without the game.
 `/mshop` opens the window. One item per line; optional quantities as
 `2x Name`, `2 Name`, `Name x2`, `Name (x2)`, `Name ×2` or `Name *2`. Costs
 count only the units you need; the market board sells whole stacks, so the
-real bill can be higher. Names that match several items
-get a dropdown; untradable items are called out rather than silently matched
-to a similar tradable one.
+real bill can be higher. Names that match several items are not priced until
+you choose one from a dropdown; untradable items are called out rather than
+silently matched to a similar tradable one.
 
 **details** opens a second window for one item with every current listing,
 recent sales, and the cheapest price on each world.

@@ -53,7 +53,8 @@ public sealed class ItemLookup
     /// An exact case-insensitive match wins; an exactly named but untradable
     /// item reports Unmarketable instead of silently resolving to a similarly
     /// named tradable one. Otherwise a single substring match is accepted,
-    /// several are ambiguous, none is not found.
+    /// several are ambiguous and left for the user to choose from, none is not
+    /// found.
     /// </summary>
     public ResolveResult Resolve(string input)
     {
@@ -95,7 +96,7 @@ public sealed class ItemLookup
             : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
         if (candidates.Count > MaxCandidates)
             candidates.RemoveRange(MaxCandidates, candidates.Count - MaxCandidates);
-        return new ResolveResult(ResolveStatus.Ambiguous, input, candidates[0], candidates, null);
+        return new ResolveResult(ResolveStatus.Ambiguous, input, null, candidates, null);
     }
 
     private static string Normalize(string input) =>
