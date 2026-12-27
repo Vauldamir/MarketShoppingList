@@ -23,7 +23,10 @@ public sealed class MainWindow : Window, IDisposable
     private ScopeOption scope;
 
     private List<Row>? rows;
-    private PriceFetchResult? prices;
+
+    // Prices by item id for the current rows and scope; null until some arrive.
+    // Items without a price here are fetched the next time pricesDirty is set.
+    private Dictionary<uint, ItemPrices>? prices;
     private bool pricesDirty;
     private string? error;
 
@@ -90,6 +93,7 @@ public sealed class MainWindow : Window, IDisposable
                     this.scope = option;
                     this.plugin.Configuration.Scope = option.Value;
                     this.plugin.Configuration.Save();
+                    this.prices = null;
                     this.pricesDirty = true;
                 }
             }
@@ -141,6 +145,7 @@ public sealed class MainWindow : Window, IDisposable
             if (lookupError is null)
             {
                 this.rows = newRows;
+                this.prices = null;
                 this.pricesDirty = true;
             }
             else
@@ -154,12 +159,20 @@ public sealed class MainWindow : Window, IDisposable
 
         if (this.fetchTask.TryTake(out var newPrices, out var fetchError))
         {
-            this.prices = newPrices;
             if (fetchError is not null)
                 this.ReportFailure("Universalis request failed", fetchError);
-            else if (newPrices?.LastError is { } partial)
-                Plugin.Log.Warning(partial, "Some Universalis requests failed");
+            else if (newPrices is not null)
+                this.AddPrices(newPrices);
         }
+    }
+
+    private void AddPrices(PriceFetchResult fetched)
+    {
+        this.prices ??= [];
+        foreach (var (id, itemPrices) in fetched.Prices)
+            this.prices[id] = itemPrices;
+        if (fetched.LastError is { } partial)
+            Plugin.Log.Warning(partial, "Some Universalis requests failed");
     }
 
     private void ReportFailure(string what, Exception cause)
@@ -171,13 +184,13 @@ public sealed class MainWindow : Window, IDisposable
     private void StartPriceFetch(List<Row> currentRows)
     {
         this.pricesDirty = false;
-        this.prices = null;
         this.error = null;
         this.fetchTask.Cancel();
 
         var ids = currentRows
             .Where(r => r.Chosen is not null)
             .Select(r => r.Chosen!.Id)
+            .Where(id => this.prices?.ContainsKey(id) != true)
             .Distinct()
             .ToList();
         if (ids.Count == 0)
@@ -286,22 +299,17 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.SetTooltip("Show every listing, recent sales and prices by world");
     }
 
-    private void DrawPriceCells(Row row, PriceFetchResult? currentPrices)
+    private void DrawPriceCells(Row row, Dictionary<uint, ItemPrices>? currentPrices)
     {
         for (var hq = 0; hq < 2; hq++)
         {
             ImGui.TableNextColumn();
             if (row.Chosen is not { } chosen)
                 continue;
-            if (this.lookupTask.IsPending || this.fetchTask.IsPending)
+            if (currentPrices is null || !currentPrices.TryGetValue(chosen.Id, out var itemPrices))
             {
-                ImGui.TextColored(Colors.Muted, "…");
-                continue;
-            }
-
-            if (currentPrices is null || !currentPrices.Prices.TryGetValue(chosen.Id, out var itemPrices))
-            {
-                ImGui.TextColored(Colors.Muted, "query failed");
+                var loading = this.lookupTask.IsPending || this.fetchTask.IsPending || this.pricesDirty;
+                ImGui.TextColored(Colors.Muted, loading ? "…" : "query failed");
                 continue;
             }
 
@@ -339,7 +347,7 @@ public sealed class MainWindow : Window, IDisposable
         }
     }
 
-    private void DrawTotals(List<Row> currentRows, PriceFetchResult? currentPrices)
+    private void DrawTotals(List<Row> currentRows, Dictionary<uint, ItemPrices>? currentPrices)
     {
         if (currentPrices is null)
             return;
@@ -357,7 +365,7 @@ public sealed class MainWindow : Window, IDisposable
         List<string> nqExcluded = [], hqExcluded = [];
         foreach (var (item, quantity) in wanted)
         {
-            var itemPrices = currentPrices.Prices.GetValueOrDefault(item.Id);
+            var itemPrices = currentPrices.GetValueOrDefault(item.Id);
             var nq = PurchaseCost.Of(itemPrices?.Nq ?? [], quantity);
             if (nq.Filled == quantity)
                 nqTotal += nq.Gil;
